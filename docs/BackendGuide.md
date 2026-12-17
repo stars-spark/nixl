@@ -113,6 +113,12 @@ for `getNotifs()`. The base engine uses the agent's `notifSink` from the initial
 parameters. The sink stays valid for the backend's lifetime and sees callbacks registered after
 backend creation. The `notifSink` initialization parameter is part of backend plugin API version 5.
 
+In `NIXL_THREAD_SYNC_RW`, the agent calls getNotifs() under its exclusive lock, so transfers on
+other threads wait for it. A backend that advertises `CONCURRENT_NOTIF` is called under the shared
+lock instead: its getNotifs() can run at the same time as getNotifs(), genNotif() and the transfer
+methods on other threads, so the backend has to protect its own list of received notifications.
+The agent uses the shared lock only if every backend it queries in that call advertises the flag.
+
 Note that getNotifs does not know which agent it should look for to receive the notification. So there should be a method to extract the agent name from the notification received, corresponding to a transfer. genNotif generates a notification which is not bound to any transfers, and does not provide any ordering guarantees. If a backend does not have the `NOTIF` capability, these two methods are not needed.
 
 ## Descriptor List Abstraction

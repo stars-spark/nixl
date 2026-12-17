@@ -28,10 +28,14 @@
 #include <absl/strings/str_format.h>
 #include <absl/time/clock.h>
 #include <gtest/gtest.h>
+#include <array>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <chrono>
 #include <thread>
@@ -785,6 +789,67 @@ TEST_P(TestTransfer, NotificationOnly) {
     constexpr size_t num_threads = 4;
     doNotificationTest(
             getAgent(0), getAgentName(0), getAgent(1), getAgentName(1), repeat, num_threads);
+}
+
+// Several threads send notifications while several others drain them, on both agents. Every
+// notification arrives exactly once.
+TEST_P(TestTransfer, ConcurrentGetNotifs) {
+    if (getBackendName() != "UCX") {
+        GTEST_SKIP() << "Needs a backend that advertises CONCURRENT_NOTIF";
+    }
+    ASSERT_NE(nixl_backend_capability_t::NONE,
+              getAgent(0).getBackendCapabilities(backend_handles[0]) &
+                  nixl_backend_capability_t::CONCURRENT_NOTIF);
+
+    constexpr size_t repeat = 1000;
+    constexpr size_t num_threads = 3;
+    constexpr size_t total = repeat * num_threads;
+    exchangeMD(0, 1);
+
+    std::atomic<size_t> received{0};
+    std::array<std::vector<nixl_notifs_t>, 2> drained;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    {
+        std::vector<std::jthread> threads;
+        for (size_t agent = 0; agent < 2; ++agent) {
+            drained[agent].resize(num_threads);
+            for (size_t i = 0; i < num_threads; ++i) {
+                threads.emplace_back([&, agent, i] {
+                    for (size_t n = 0; n < repeat; ++n) {
+                        EXPECT_EQ(NIXL_SUCCESS,
+                                  getAgent(agent).genNotif(getAgentName(1 - agent),
+                                                           std::to_string(i * repeat + n)));
+                    }
+                });
+                threads.emplace_back([&, agent, i] {
+                    while (received < 2 * total && std::chrono::steady_clock::now() < deadline) {
+                        nixl_notifs_t notifs;
+                        EXPECT_EQ(NIXL_SUCCESS, getAgent(agent).getNotifs(notifs));
+                        for (auto &[from, messages] : notifs) {
+                            received += messages.size();
+                            auto &all = drained[agent][i][from];
+                            std::move(messages.begin(), messages.end(), std::back_inserter(all));
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    for (size_t agent = 0; agent < 2; ++agent) {
+        std::set<std::string> unique;
+        size_t count = 0;
+        for (auto &notifs : drained[agent]) {
+            for (const auto &[from, messages] : notifs) {
+                EXPECT_EQ(getAgentName(1 - agent), from);
+                count += messages.size();
+                unique.insert(messages.begin(), messages.end());
+            }
+        }
+        EXPECT_EQ(total, count);
+        EXPECT_EQ(total, unique.size());
+    }
+    invalidateMD(0, 1);
 }
 
 TEST_P(TestTransfer, SelfNotification) {

@@ -47,6 +47,8 @@ class nixlAgentData final : public nixlMetadataContext {
         // what decides the effective sync mode.
         nixlMDManager md_;
         nixlLock        lock;
+        // Serializes the additions of concurrent getNotifs() calls to the callers' maps
+        nixlLock notifMapLock_;
         std::atomic<bool> efaWarningChecked = false;
 
         // some handle that can be used to instantiate an object from the lib

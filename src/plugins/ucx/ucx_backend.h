@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <atomic>
 #include <chrono>
 #include <poll.h>
@@ -249,8 +250,9 @@ protected:
         return sglEnabled_;
     }
 
-    virtual void
-    appendNotif(std::string &&remote_name, std::string &&msg);
+    /** Moves the received notifications to notif_list, without progressing any worker. */
+    void
+    takeNotifs(notif_list_t &notif_list);
 
     virtual nixl_status_t
     sendXferRange(const nixl_xfer_op_t &operation,
@@ -266,9 +268,10 @@ protected:
                   nixl_backend_capability_t extra_capabilities = nixl_backend_capability_t::NONE,
                   std::optional<ucs_memory_type_t> required_device_type = std::nullopt);
 
-    notif_list_t notifList_;
-
 private:
+    void
+    appendNotif(std::string &&remote_name, std::string &&msg);
+
     /** Shared by the local and remote prepMemView overloads; kind names which. */
     template<typename DlistT>
     nixl_status_t
@@ -320,6 +323,11 @@ private:
      */
     [[nodiscard]] std::optional<size_t>
     getWorkerIdFromOptArgs(const nixl_opt_b_args_t &opt_args) const noexcept;
+
+    // Received notifications, appended by any thread that progresses a worker. Declared before the
+    // workers, so it outlives them.
+    std::mutex notifMutex_;
+    notif_list_t notifList_;
 
     /* UCX data */
     const std::optional<ucs_memory_type_t> requiredDeviceType_;

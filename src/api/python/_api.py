@@ -543,8 +543,10 @@ class nixl_agent:
             agents, "LOCAL" for operations within this agent, "NOTIF" for
             notifications, "TRACE_CONTEXT" for carrying trace context,
             "XFER_CANCEL" for canceling in-flight transfers,
-            "NOTIF_CALLBACK" for delivering notifications to monitors, and
-            "COMPLETION" for reporting transfer completions.
+            "NOTIF_CALLBACK" for delivering notifications to monitors,
+            "COMPLETION" for reporting transfer completions, and
+            "CONCURRENT_NOTIF" for getting notifications without holding up
+            transfers in an agent with NIXL_THREAD_SYNC_RW.
         """
         if backend not in self.backends:
             logger.warning(

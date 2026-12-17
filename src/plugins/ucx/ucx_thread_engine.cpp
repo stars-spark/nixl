@@ -143,12 +143,6 @@ nixlUcxThreadEngine::nixlUcxThreadEngine(const nixlBackendInitParams &init_param
         std::make_unique<nixlUcxSharedThread>(this, std::move(workers), init_params.pthrDelay);
 }
 
-void
-nixlUcxThreadEngine::appendNotif(std::string &&remote_name, std::string &&msg) {
-    const std::lock_guard lock(notifMutex_);
-    notifList_.emplace_back(std::move(remote_name), std::move(msg));
-}
-
 nixl_status_t
 nixlUcxThreadEngine::getNotifs(notif_list_t &notif_list) {
     if (!notif_list.empty()) {
@@ -159,7 +153,6 @@ nixlUcxThreadEngine::getNotifs(notif_list_t &notif_list) {
         progressLoop();
     }
 
-    const std::lock_guard lock(notifMutex_);
-    notifList_.swap(notif_list);
+    takeNotifs(notif_list);
     return NIXL_SUCCESS;
 }

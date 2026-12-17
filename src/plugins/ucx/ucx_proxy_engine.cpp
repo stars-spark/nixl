@@ -310,15 +310,8 @@ proxyEngine::getNotifs(notif_list_t &notif_list) {
     }
 
     // Every shared worker is a ring worker that its proxy thread progresses.
-    const std::lock_guard lock(notifMutex_);
-    notifList_.swap(notif_list);
+    takeNotifs(notif_list);
     return NIXL_SUCCESS;
-}
-
-void
-proxyEngine::appendNotif(std::string &&remote_name, std::string &&msg) {
-    const std::lock_guard lock(notifMutex_);
-    notifList_.emplace_back(std::move(remote_name), std::move(msg));
 }
 
 template<typename DlistT>

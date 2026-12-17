@@ -120,6 +120,8 @@ parameters:
 - `XFER_CANCEL`: canceling an in-flight transfer with `cancel_xfer_handle()`.
 - `NOTIF_CALLBACK`: delivering received notifications to notification monitors.
 - `COMPLETION`: reporting transfer completions, required to post with a completion monitor.
+- `CONCURRENT_NOTIF`: getting notifications without holding up transfers, in an agent created
+  with `NIXL_THREAD_SYNC_RW`.
 
 ```python
 agent.create_backend("POSIX")

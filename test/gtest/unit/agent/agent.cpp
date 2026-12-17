@@ -22,12 +22,14 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <optional>
 #include <random>
 #include <sstream>
+#include <thread>
 #include <type_traits>
 
 #include "common.h"
@@ -96,13 +98,15 @@ namespace agent {
     public:
         agentHelper(const std::string &name,
                     const std::string &trace_backends = "",
-                    const std::string &sample_ratio = "0")
+                    const std::string &sample_ratio = "0",
+                    nixl_thread_sync_t sync_mode = nixl_thread_sync_t::NIXL_THREAD_SYNC_DEFAULT)
             : name_(name) {
             trace_env_.addVar("NIXL_TRACE_BACKENDS", trace_backends);
             trace_env_.addVar("NIXL_TRACE_NVTX_WITHOUT_PROFILER", "1");
             trace_env_.addVar("NIXL_TRACE_SAMPLE_RATIO", sample_ratio);
             nixlAgentConfig cfg;
             cfg.useProgThread = true;
+            cfg.syncMode = sync_mode;
             agent_ = std::make_unique<nixlAgent>(name, cfg);
         }
 
@@ -1891,9 +1895,67 @@ namespace agent {
         EXPECT_EQ(backendCapabilityStr(nixl_backend_capability_t::NOTIF_CALLBACK),
                   "NOTIF_CALLBACK");
         EXPECT_EQ(backendCapabilityStr(nixl_backend_capability_t::COMPLETION), "COMPLETION");
+        EXPECT_EQ(backendCapabilityStr(nixl_backend_capability_t::CONCURRENT_NOTIF),
+                  "CONCURRENT_NOTIF");
         EXPECT_EQ(backendCapabilityStr(nixl_backend_capability_t::REMOTE |
                                        nixl_backend_capability_t::LOCAL),
                   "UNKNOWN");
+    }
+
+    // An agent in NIXL_THREAD_SYNC_RW
+    class concurrentNotifFixture : public testing::Test {
+    protected:
+        // Calls getNotifs() while another thread is inside the backend's postXfer(), and
+        // returns whether the backend's getNotifs() ran before that postXfer() returned.
+        bool
+        getNotifsRunsDuringPost(nixl_backend_capability_t capabilities,
+                                std::chrono::milliseconds timeout) {
+            auto &engine = helper_.getGMockEngine();
+            ON_CALL(engine, capabilities()).WillByDefault(testing::Return(capabilities));
+            selfXferSetup setup;
+            helper_.setupSelfXfer(setup);
+
+            std::promise<void> posting, polled;
+            auto polled_future = polled.get_future();
+            bool overlapped = false;
+            EXPECT_CALL(engine, postXfer).WillOnce([&] {
+                posting.set_value();
+                overlapped = polled_future.wait_for(timeout) == std::future_status::ready;
+                return NIXL_SUCCESS;
+            });
+            EXPECT_CALL(engine, getNotifs).WillOnce([&](notif_list_t &notifs) {
+                notifs.emplace_back(remote_agent_name, "done");
+                polled.set_value();
+                return NIXL_SUCCESS;
+            });
+
+            nixlXferReqH *req = nullptr;
+            EXPECT_EQ(helper_.createSelfXferReq(setup, req), NIXL_SUCCESS);
+            std::thread poster(
+                [&] { EXPECT_EQ(helper_.getAgent()->postXferReq(req), NIXL_SUCCESS); });
+            EXPECT_EQ(posting.get_future().wait_for(std::chrono::seconds(5)),
+                      std::future_status::ready);
+            nixl_notifs_t notifs;
+            EXPECT_EQ(helper_.getAgent()->getNotifs(notifs), NIXL_SUCCESS);
+            poster.join();
+
+            EXPECT_EQ(notifs, (nixl_notifs_t{{remote_agent_name, {"done"}}}));
+            EXPECT_EQ(helper_.getAgent()->releaseXferReq(req), NIXL_SUCCESS);
+            return overlapped;
+        }
+
+        agentHelper helper_{local_agent_name, "", "0", nixl_thread_sync_t::NIXL_THREAD_SYNC_RW};
+    };
+
+    TEST_F(concurrentNotifFixture, GetNotifsRunsDuringPostWithCapability) {
+        EXPECT_TRUE(getNotifsRunsDuringPost(nixl_backend_capability_t::NOTIF |
+                                                nixl_backend_capability_t::CONCURRENT_NOTIF,
+                                            std::chrono::seconds(5)));
+    }
+
+    TEST_F(concurrentNotifFixture, GetNotifsWaitsForPostWithoutCapability) {
+        EXPECT_FALSE(getNotifsRunsDuringPost(nixl_backend_capability_t::NOTIF,
+                                             std::chrono::milliseconds(200)));
     }
 
     TEST_F(singleAgentSessionFixture, ActiveReleaseRequiresDrain) {

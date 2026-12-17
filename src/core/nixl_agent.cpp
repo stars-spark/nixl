@@ -21,9 +21,11 @@
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
+#include <shared_mutex>
 #include <span>
 #include <utility>
 
@@ -398,6 +400,7 @@ nixlAgentData::nixlAgentData(const std::string &name, const nixlAgentConfig &con
       // Each backend decides whether it runs a thread, and such a thread shares
       // agent state - so they also decide the effective sync mode.
       lock(effectiveSyncMode(config.syncMode, md_.usesThread())),
+      notifMapLock_(effectiveSyncMode(config.syncMode, md_.usesThread())),
       tracer_(nixl::trace::makeAgentTracer(name)) {
     if (name.empty()) {
         throw std::invalid_argument("Agent needs a non-empty name");
@@ -1551,7 +1554,8 @@ nixlAgent::getNotifs(nixl_notifs_t &notif_map,
     backend_list_t* backend_list;
     bool notified = false;
 
-    NIXL_LOCK_GUARD(data->lock);
+    std::shared_lock shared_lock(data->lock);
+    std::unique_lock exclusive_lock(data->lock, std::defer_lock);
     if (!extra_params || extra_params->backends.size() == 0) {
         backend_list = &data->notifEngines;
         if (backend_list->empty()) {
@@ -1572,6 +1576,15 @@ nixlAgent::getNotifs(nixl_notifs_t &notif_map,
         }
     }
 
+    // A backend without CONCURRENT_NOTIF may depend on the exclusive lock. The list stays valid
+    // while the lock is released, since an agent never removes a backend.
+    if (!std::all_of(backend_list->begin(), backend_list->end(), [](const auto *eng) {
+            return eng->supportsCapability(nixl_backend_capability_t::CONCURRENT_NOTIF);
+        })) {
+        shared_lock.unlock();
+        exclusive_lock.lock();
+    }
+
     // Doing best effort, if any backend errors out we return
     // error but proceed with the rest. We can add metadata about
     // the backend to the msg, but user could put it themselves.
@@ -1588,6 +1601,8 @@ nixlAgent::getNotifs(nixl_notifs_t &notif_map,
             continue;
 
         notified = true;
+        // Several threads may pass the same map
+        NIXL_LOCK_GUARD(data->notifMapLock_);
         for (auto & elm: bknd_notif_list) {
             if (notif_map.count(elm.first) == 0)
                 notif_map[elm.first] = std::vector<nixl_blob_t>();

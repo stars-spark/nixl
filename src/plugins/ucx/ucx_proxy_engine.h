@@ -19,7 +19,6 @@
 #define NIXL_SRC_PLUGINS_UCX_UCX_PROXY_ENGINE_H
 
 #include <memory>
-#include <mutex>
 #include <string>
 
 #include "ucx_backend.h"
@@ -58,10 +57,6 @@ public:
     nixl_status_t
     getNotifs(notif_list_t &notif_list) override;
 
-protected:
-    void
-    appendNotif(std::string &&remote_name, std::string &&msg) override;
-
 private:
     class transport;
 
@@ -70,7 +65,6 @@ private:
     prepProxyMemView(const DlistT &dlist, nixlMemViewH &mvh) const;
 
     nixl::deviceOps &ops_;
-    std::mutex notifMutex_;
     std::unique_ptr<nixl::proxyRuntime> runtime_;
 };
 } // namespace nixl::ucx

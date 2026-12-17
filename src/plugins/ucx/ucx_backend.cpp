@@ -145,7 +145,8 @@ nixlUcxEngine::nixlUcxEngine(const nixlBackendInitParams &init_params,
                         nixl_backend_capability_t::REMOTE | nixl_backend_capability_t::LOCAL |
                             nixl_backend_capability_t::NOTIF |
                             nixl_backend_capability_t::TRACE_CONTEXT |
-                            nixl_backend_capability_t::NOTIF_CALLBACK | extra_capabilities),
+                            nixl_backend_capability_t::NOTIF_CALLBACK |
+                            nixl_backend_capability_t::CONCURRENT_NOTIF | extra_capabilities),
       requiredDeviceType_(required_device_type),
       errHandlingMode_(errHandlingModeFromParams(init_params.customParams)),
       sharedWorkerIndex_(1),
@@ -878,8 +879,14 @@ nixlUcxEngine::getConnection(const std::string &remote_agent) const {
 
 void
 nixlUcxEngine::appendNotif(std::string &&remote_name, std::string &&msg) {
-    // In the "no progress thread" case the lock in nixlAgent is sufficient.
+    const std::lock_guard lock(notifMutex_);
     notifList_.emplace_back(std::move(remote_name), std::move(msg));
+}
+
+void
+nixlUcxEngine::takeNotifs(notif_list_t &notif_list) {
+    const std::lock_guard lock(notifMutex_);
+    notifList_.swap(notif_list);
 }
 
 ucs_status_t
@@ -921,9 +928,7 @@ nixlUcxEngine::getNotifs(notif_list_t &notif_list) {
     }
 
     progressLoop();
-
-    // In the "no progress thread" case the lock in nixlAgent is sufficient.
-    notifList_.swap(notif_list);
+    takeNotifs(notif_list);
     return NIXL_SUCCESS;
 }
 

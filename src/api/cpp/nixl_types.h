@@ -96,6 +96,9 @@ enum class nixl_backend_capability_t : uint64_t {
     TRANSFORM = 1ULL << 5, ///< Changes the data representation and requires explicit selection
     NOTIF_CALLBACK = 1ULL << 6, ///< Passes received notifications to deliverNotif(), requires NOTIF
     COMPLETION = 1ULL << 7, ///< Calls nixl_opt_b_args_t::callback when a posted request completes
+    /// getNotifs() may run while getNotifs(), genNotif() or a transfer method runs on another
+    /// thread, requires NOTIF. An agent in NIXL_THREAD_SYNC_RW then calls it under the shared lock.
+    CONCURRENT_NOTIF = 1ULL << 8,
 };
 
 /**
@@ -157,6 +160,8 @@ backendCapabilityStr(const nixl_backend_capability_t cap) noexcept {
         return "NOTIF_CALLBACK";
     case nixl_backend_capability_t::COMPLETION:
         return "COMPLETION";
+    case nixl_backend_capability_t::CONCURRENT_NOTIF:
+        return "CONCURRENT_NOTIF";
     }
     return "UNKNOWN";
 }
